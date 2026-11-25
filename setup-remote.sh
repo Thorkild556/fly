@@ -7,8 +7,12 @@
 # requirements.txt (the CUDA 12 package set from the fly repo, torch
 # 2.11), checks that PyTorch sees the GPUs and runs a short smoke test of
 # every algorithm on each GPU.  Needs an NVIDIA driver that supports
-# CUDA 12 (nvidia-smi shows "CUDA Version: 12.x" or higher); it never
+# CUDA 12.6 (nvidia-smi shows "CUDA Version: 12.6" or higher); it never
 # touches the driver or anything outside this folder.
+#
+# torch comes from PyTorch's CUDA 12.6 index: the torch 2.11 wheel on PyPI
+# is built for CUDA 13 and needs driver 580+.  For another CUDA build set
+# TORCH_CUDA, e.g. TORCH_CUDA=cu128 bash setup-remote.sh
 #
 # If conda is available (as on the AU servers, whose rules ask for conda
 # or docker), .venv is a conda environment with Python 3.12 created inside
@@ -25,8 +29,12 @@ if [ ! -x .venv/bin/python ]; then
         "${PYTHON:-python3}" -m venv .venv
     fi
 fi
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install --no-cache-dir --upgrade pip
+# torch first, from the CUDA index; requirements.txt then accepts it
+# (2.11.0+cu126 satisfies torch==2.11.0).
+.venv/bin/python -m pip install --no-cache-dir torch==2.11.0 torchvision==0.26.0 \
+    --index-url "https://download.pytorch.org/whl/${TORCH_CUDA:-cu126}"
+.venv/bin/python -m pip install --no-cache-dir -r requirements.txt
 
 .venv/bin/python - <<'EOF'
 import torch
