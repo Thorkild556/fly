@@ -731,6 +731,13 @@ def main():
     settings = args.settings or "protocol"
     seeds = args.seeds or ([PROTOCOL_SEED] if settings == "protocol" else [None])
 
+    if args.gpus:
+        # Without this check the kissing variants silently fall back to the CPU.
+        import torch
+        if not torch.cuda.is_available():
+            sys.exit(f"--gpus given but PyTorch {torch.__version__} sees no CUDA GPU "
+                     f"(built for CUDA {torch.version.cuda}); check nvidia-smi and the torch build")
+
     log_dir = args.out / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     csv_path = args.out / "results.csv"
