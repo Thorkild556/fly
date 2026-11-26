@@ -22,9 +22,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# The AU servers have conda in /opt/anaconda3 without putting it on PATH.
+CONDA=$(command -v conda || ls /opt/anaconda3/bin/conda 2>/dev/null || true)
 if [ ! -x .venv/bin/python ]; then
-    if command -v conda >/dev/null 2>&1; then
-        conda create -y -p "$PWD/.venv" python=3.12 pip
+    if [ -n "$CONDA" ]; then
+        # conda-forge only: Anaconda's default channel needs a ToS acceptance
+        # and its license is restricted for large organisations.
+        "$CONDA" create -y -p "$PWD/.venv" -c conda-forge --override-channels python=3.12 pip
     else
         "${PYTHON:-python3}" -m venv .venv
     fi
