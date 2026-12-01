@@ -10,6 +10,7 @@ and reports time, peak memory and Hungarian accuracy for every
     .venv/bin/python run-tests.py --max-iter 50         # quick smoke test
     .venv/bin/python run-tests.py --datasets fw-small --gpus 0 1   # generated datasets, 2 GPUs
     .venv/bin/python run-tests.py --settings tuned      # per-dataset Result-all settings
+    .venv/bin/python run-tests.py --beta 25 --out results-beta25   # kissing variants only, other beta
 
 By default every run uses the benchmark protocol: the same settings rules
 for every dataset, depending only on its size class (see
@@ -561,10 +562,10 @@ def open_csv(path, fields):
     return f, writer
 
 
-def run_key(algo, dataset, target, seed, max_iter, settings, restarts):
+def run_key(algo, dataset, target, seed, max_iter, settings, restarts, overrides=None):
     """What identifies a run in results.csv: the combination and every
     setting it ran with, so a run with changed settings is not skipped."""
-    params = hyperparameters(algo, dataset, target, max_iter, None, settings)
+    params = hyperparameters(algo, dataset, target, max_iter, overrides, settings)
     return (algo, dataset, target, "" if seed is None else str(seed), str(restarts), settings,
             json.dumps(params, sort_keys=True))
 
@@ -714,6 +715,9 @@ def main():
                         help="protocol (default): the same rules for every dataset, see "
                              "protocol_hyperparameters; tuned: the per-dataset Result-all "
                              "settings")
+    parser.add_argument("--beta", type=int,
+                        help="use this beta for every kissing variant and graph size, all other "
+                             "settings unchanged; Fugal has no beta and is left out")
     parser.add_argument("--out", type=Path, default=ROOT / "results")
     parser.add_argument("--rerun", action="store_true",
                         help="also run the combinations that already have a row in "
@@ -738,6 +742,11 @@ def main():
             sys.exit(f"--gpus given but PyTorch {torch.__version__} sees no CUDA GPU "
                      f"(built for CUDA {torch.version.cuda}); check nvidia-smi and the torch build")
 
+    overrides = None
+    if args.beta is not None:
+        overrides = {"beta": args.beta}
+        args.algos = [algo for algo in args.algos if algo != "fugal"]
+
     log_dir = args.out / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     csv_path = args.out / "results.csv"
@@ -759,7 +768,8 @@ def main():
     if not args.rerun:
         done = finished_runs(csv_path)
         todo = [job for job in jobs if run_key(*job, args.max_iter, settings,
-                                               1 if job[0] == "fugal" else args.restarts) not in done]
+                                               1 if job[0] == "fugal" else args.restarts,
+                                               overrides) not in done]
         if len(todo) < len(jobs):
             print(f"Skipping {len(jobs) - len(todo)} of {len(jobs)} runs already in {csv_path} "
                   f"(see --rerun)")
@@ -773,7 +783,7 @@ def main():
         algo, dataset, target, seed = job
         print(f"[{jobs.index(job) + 1}/{len(jobs)}] {label(job)}"
               + (f"  (gpu {gpu})" if gpu is not None else ""), flush=True)
-        return run_one(algo, dataset, target, args.max_iter, log_dir, gpu=gpu, cpu=args.cpu,
+        return run_one(algo, dataset, target, args.max_iter, log_dir, overrides, gpu=gpu, cpu=args.cpu,
                        seed=seed, restarts=1 if algo == "fugal" else args.restarts,
                        settings=settings)
 
