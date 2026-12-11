@@ -48,6 +48,7 @@ import functools
 import importlib.util
 import inspect
 import json
+import math
 import os
 import queue
 import resource
@@ -208,9 +209,13 @@ ALGORITHMS = {
     },
 }
 
-# Fugal and dense-LA keep dense n x n matrices (Fugal several in float64),
-# so they are skipped above this many nodes unless --no-size-limit is given.
-MAX_N = {"fugal": 30_000, "dense-LA": 30_000}
+# Runs above these sizes are skipped unless --no-size-limit is given.
+# Fugal and dense-LA keep dense n x n matrices (Fugal several in float64).
+# The chunked variants stop at 110k nodes (dblp110k is the largest graph
+# included): above that a run takes too long and its GPU memory gets too
+# close to the 24 GB of the card.
+MAX_N = {"fugal": 30_000, "dense-LA": 30_000,
+         "dense-chunked": 110_000, "dense-chunked-fast": 110_000, "kissing-fast": 110_000}
 
 # Above this many nodes the dense P and the Hungarian assignment do not fit;
 # the kissing variants are then scored by top-1 accuracy (argmax of each
@@ -224,12 +229,14 @@ HUNGARIAN_MAX_N = 30_000
 # only on the size class of the graph, never on the dataset itself.
 #   mu        0.5 small, 0.1 medium / large (Result-all's convention), the
 #             same for Fugal and the kissing variants
-#   kissing   beta=10 (25 above 30k nodes, as in all large Result-all runs),
+#   kissing   beta=10 up to 10k nodes, 25 above (the authors' deezer, slashdot
+#             and ippds runs; beta 25 failed on the small graphs),
 #             row_penalty=10, col_penalty=200, learning_rate=1e-2 (README)
-#             for every variant; embed_dim from recommend_embed_dim (the
-#             authors' rule), except dense-LA, whose kernel approximation
-#             needs its default 500; chunk automatic (dense-chunked: its
-#             default 1024; chunk changes memory and speed, not the result)
+#             for every variant; embed_dim from protocol_embed_dim (5% of n,
+#             nearest power of 2, between 128 and 2048), except dense-LA,
+#             whose kernel approximation needs its default 500; chunk
+#             automatic (dense-chunked: its default 1024; chunk changes
+#             memory and speed, not the result)
 #   steps     exactly PROTOCOL_STEPS[size] for every kissing variant, no
 #             early stopping.  Whether a run had converged is measured
 #             afterwards from its loss history (converged_at, final_gain)
@@ -245,10 +252,13 @@ CONVERGENCE_WINDOW = 500   # steps
 CONVERGENCE_TOL = 1e-4     # relative to the final best loss
 
 
-def recommend_embed_dim(n):
-    """recommend_embed_dim of kissing-fast.py / dense-chunked-fast.py (it
-    only uses n), which picks embed_dim for those two when it is None."""
-    return 32 if n <= 500 else 100 if n <= 5000 else 200 if n <= 50000 else 300
+def protocol_embed_dim(n):
+    """embed_dim of the chunked variants: 5% of n, rounded to the nearest
+    power of 2 (on a log scale), at least 128 and at most 2048.  In the
+    authors' deezer runs (n=28k) accuracy levelled off at 1000-1500, about
+    5% of n; 128 keeps the small graphs at least at their earlier 32-100,
+    and 2048 is about the most that fit on a 24 GB GPU at n=108k (ippds)."""
+    return min(max(2 ** round(math.log2(0.05 * n)), 128), 2048)
 
 
 def protocol_hyperparameters(algo, dataset, target):
@@ -258,14 +268,14 @@ def protocol_hyperparameters(algo, dataset, target):
     if algo == "fugal":
         return {**params, **ALGORITHMS["fugal"]["default"]}
     params.update(COMMON)
-    if size == "large":
+    if size != "small":
         params["beta"] = 25
     if algo == "dense-LA":
         params.update(embed_dim=500, kind="relu_squared", favor_features=200, eval_every=None)
     elif algo == "dense-chunked":
-        params.update(embed_dim=recommend_embed_dim(n), chunk=1024)
+        params.update(embed_dim=protocol_embed_dim(n), chunk=1024)
     else:
-        params.update(embed_dim=None, chunk=None)   # picked by recommend_embed_dim / auto_chunk_size
+        params.update(embed_dim=protocol_embed_dim(n), chunk=None)   # chunk: auto_chunk_size
     params["max_iter"] = PROTOCOL_STEPS[size]
     return params
 
@@ -704,7 +714,7 @@ def main():
                         help="CUDA devices to use, one run per device in parallel (e.g. --gpus 0 1)")
     parser.add_argument("--cpu", action="store_true", help="run the kissing variants on the CPU")
     parser.add_argument("--no-size-limit", action="store_true",
-                        help=f"also run Fugal / dense-LA on graphs above {MAX_N}")
+                        help=f"also run graphs above the size limits {MAX_N}")
     parser.add_argument("--seeds", nargs="+", type=int, metavar="SEED",
                         help="run every kissing setting once per seed (e.g. --seeds 0 1 2 3 4); "
                              "Fugal is deterministic and runs once")
